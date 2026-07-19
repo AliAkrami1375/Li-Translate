@@ -1,11 +1,16 @@
 <script setup lang="ts">
-import { msToTimestamp } from '~~/shared/subtitles'
+import { cueId, msToTimestamp } from '~~/shared/subtitles'
 
-const { videoUrl, durationMs, setDurationFromVideo, activeTrack, busy } = useProject()
+const { videoUrl, durationMs, setDurationFromVideo, activeTrack, busy, save } = useProject()
 const { currentMs, playing, rate, volume, seekToken, playToken, seek } = usePlayer()
 
 const video = ref<HTMLVideoElement | null>(null)
 const stage = ref<HTMLElement | null>(null)
+const previewError = ref(false)
+
+watch(videoUrl, () => {
+  previewError.value = false
+})
 
 const activeCue = computed(() => {
   const t = activeTrack.value
@@ -29,13 +34,51 @@ const overlayStyle = computed(() => {
 
 const overlayAlign = computed(() => {
   const p = activeTrack.value?.style.position
-  return p === 'top' ? 'items-start pt-6' : p === 'middle' ? 'items-center' : 'items-end pb-8'
+  return p === 'top' ? 'items-start pt-14' : p === 'middle' ? 'items-center' : 'items-end pb-8'
 })
 
 const progress = computed(() => (durationMs.value ? (currentMs.value / durationMs.value) * 100 : 0))
 
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+function scheduleSave() {
+  if (saveTimer) clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => save(), 800)
+}
+
+function nudgeActive(field: 'start' | 'end', delta: number) {
+  const c = activeCue.value
+  if (!c) return
+  c[field] = Math.max(0, c[field] + delta)
+  if (c.end <= c.start) c.end = c.start + 200
+  scheduleSave()
+}
+function setActiveTime(field: 'start' | 'end') {
+  const c = activeCue.value
+  if (!c) return
+  c[field] = Math.round(currentMs.value)
+  if (c.end <= c.start) {
+    if (field === 'start') c.end = c.start + 800
+    else c.start = Math.max(0, c.end - 800)
+  }
+  scheduleSave()
+}
+function addCueHere() {
+  const t = activeTrack.value
+  if (!t) return
+  const start = Math.round(currentMs.value)
+  const idx = t.cues.findIndex((c) => c.start > start)
+  const cue = { id: cueId(), start, end: start + 1500, text: '' }
+  if (idx === -1) t.cues.push(cue)
+  else t.cues.splice(idx, 0, cue)
+  scheduleSave()
+}
+
 function onLoaded() {
-  if (video.value) setDurationFromVideo(video.value.duration)
+  if (!video.value) return
+  setDurationFromVideo(video.value.duration)
+  video.value.muted = false
+  video.value.volume = volume.value
+  video.value.playbackRate = rate.value
 }
 function onTime() {
   if (video.value) currentMs.value = video.value.currentTime * 1000
@@ -52,13 +95,11 @@ function skip(seconds: number) {
 function scrub(e: MouseEvent) {
   const el = e.currentTarget as HTMLElement
   const rect = el.getBoundingClientRect()
-  const ratio = (e.clientX - rect.left) / rect.width
-  seek(ratio * durationMs.value)
+  seek(((e.clientX - rect.left) / rect.width) * durationMs.value)
 }
 function cyclesRate() {
   const steps = [0.5, 0.75, 1, 1.25, 1.5, 2]
-  const idx = steps.indexOf(rate.value)
-  rate.value = steps[(idx + 1) % steps.length]
+  rate.value = steps[(steps.indexOf(rate.value) + 1) % steps.length]
 }
 function toggleFullscreen() {
   if (!document.fullscreenElement) stage.value?.requestFullscreen?.()
@@ -89,18 +130,48 @@ const cueBlocks = computed(() => {
 </script>
 
 <template>
-  <div class="card overflow-hidden">
-    <div ref="stage" class="relative bg-black">
+  <div class="card flex h-full flex-col overflow-hidden">
+    <div ref="stage" class="relative aspect-video w-full shrink-0 bg-black">
       <video
         ref="video"
         :src="videoUrl"
-        class="aspect-video w-full bg-black"
+        preload="metadata"
+        class="h-full w-full bg-black object-contain"
         @loadedmetadata="onLoaded"
         @timeupdate="onTime"
         @play="playing = true"
         @pause="playing = false"
+        @error="previewError = true"
         @click="togglePlay"
       />
+
+      <div v-if="previewError" class="pointer-events-none absolute inset-0 z-[4] flex flex-col items-center justify-center gap-2 bg-black/70 p-6 text-center">
+        <AppIcon name="film" :size="26" class="text-gray-400" />
+        <p class="text-sm font-semibold text-gray-200">This format can't be previewed in the browser</p>
+        <p class="max-w-sm text-xs text-gray-400">Subtitles are still generated from the audio. For in-app preview, use an MP4 (H.264 / AAC) source.</p>
+      </div>
+
+      <div v-if="!busy" class="pointer-events-none absolute inset-x-0 top-0 z-[5] flex items-center gap-2 bg-gradient-to-b from-black/70 to-transparent p-2.5 text-xs">
+        <span v-if="activeCue" class="pointer-events-none mr-auto max-w-[40%] truncate text-white/70">{{ activeCue.text || '—' }}</span>
+        <span v-else class="mr-auto text-white/40">No caption at {{ msToTimestamp(currentMs).slice(3, 8) }}</span>
+
+        <template v-if="activeCue">
+          <div class="pointer-events-auto flex items-center gap-0.5 rounded-lg bg-black/55 p-1 backdrop-blur">
+            <span class="px-1 text-[10px] text-gray-300">Start</span>
+            <button class="rounded px-1.5 py-0.5 text-gray-200 hover:bg-white/15" title="Start −100ms" @click="nudgeActive('start', -100)">−</button>
+            <button class="rounded px-1.5 py-0.5 text-gray-200 hover:bg-white/15" title="Start +100ms" @click="nudgeActive('start', 100)">+</button>
+            <button class="rounded px-1.5 py-0.5 text-brand-300 hover:bg-white/15" title="Set start to current time" @click="setActiveTime('start')">⇥</button>
+          </div>
+          <div class="pointer-events-auto flex items-center gap-0.5 rounded-lg bg-black/55 p-1 backdrop-blur">
+            <span class="px-1 text-[10px] text-gray-300">End</span>
+            <button class="rounded px-1.5 py-0.5 text-gray-200 hover:bg-white/15" title="End −100ms" @click="nudgeActive('end', -100)">−</button>
+            <button class="rounded px-1.5 py-0.5 text-gray-200 hover:bg-white/15" title="End +100ms" @click="nudgeActive('end', 100)">+</button>
+            <button class="rounded px-1.5 py-0.5 text-brand-300 hover:bg-white/15" title="Set end to current time" @click="setActiveTime('end')">⇤</button>
+          </div>
+        </template>
+        <button v-else-if="activeTrack" class="pointer-events-auto rounded-lg bg-black/55 px-2 py-1 text-brand-200 hover:bg-black/70" @click="addCueHere">+ Add caption</button>
+      </div>
+
       <div class="pointer-events-none absolute inset-0 flex justify-center px-8" :class="overlayAlign">
         <span
           v-if="activeCue"
@@ -150,5 +221,7 @@ const cueBlocks = computed(() => {
         <div class="pointer-events-none absolute inset-y-0 w-0.5 bg-white/80" :style="{ left: progress + '%' }" />
       </div>
     </div>
+
+    <div class="flex-1" />
   </div>
 </template>

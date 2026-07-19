@@ -1,0 +1,99 @@
+1
+00:00:00,124 --> 00:00:05,930
+I just made a totally epic video about how you can expand your EcoFlow power station
+
+2
+00:00:05,930 --> 00:00:11,460
+with a cheap, huge capacity lithium-iron phosphate battery or multiples of them.
+
+3
+00:00:11,460 --> 00:00:15,746
+You can see I have a little space heater plugged in right now.
+
+4
+00:00:15,746 --> 00:00:20,930
+It's pulling just over 800 watts of power. And if I come over here, though,
+
+5
+00:00:20,930 --> 00:00:26,736
+you can see out of this battery, we're drawing just over 11 amps of current from it.
+
+6
+00:00:26,736 --> 00:00:30,124
+Big shout-out to the old Jarhead YouTube channel.
+
+7
+00:00:30,124 --> 00:00:35,987
+made a post about this setup and I was able to reference that and build this.
+
+8
+00:00:35,987 --> 00:00:42,155
+I simply have 8 gauge wire here coming through a 40 amp DC rated circuit breaker.
+
+9
+00:00:42,155 --> 00:00:48,170
+I soldered on 5mm bullet connectors on the end here and they just plug into the
+
+10
+00:00:48,170 --> 00:00:53,119
+extra battery port and then if you look carefully right in there,
+
+11
+00:00:53,119 --> 00:00:59,439
+there is a 1k ohm resistor and there are 6 ports for the communication terminals in
+
+12
+00:00:59,439 --> 00:01:00,339
+there and
+
+13
+00:01:00,124 --> 00:01:07,060
+The two ends of the resistor plug into the top and bottom hole on the left side,
+
+14
+00:01:07,060 --> 00:01:10,615
+closest to the positive connection point.
+
+15
+00:01:10,615 --> 00:01:17,551
+And that turns the relay on that allows us access to the 48 volt battery voltage
+
+16
+00:01:17,551 --> 00:01:23,187
+from inside this, at these ports, and thus allows us to run this.
+
+17
+00:01:23,187 --> 00:01:30,124
+I also have a second version of this that will work with any size power station,
+
+18
+00:01:30,124 --> 00:01:35,180
+protocols and if that resistor trick doesn't work. And as you can see here,
+
+19
+00:01:35,180 --> 00:01:40,708
+what I've done is simply spliced into the extra battery cable and then I'm able to
+
+20
+00:01:40,708 --> 00:01:46,304
+still utilize any OEM expansion batteries that I may have still while expanding the
+
+21
+00:01:46,304 --> 00:01:49,405
+system with cheaper alternatives on top of it.
+
+22
+00:01:49,405 --> 00:01:54,933
+So just wanted to give you that quick update on this and encourage you to go watch
+
+23
+00:01:54,933 --> 00:02:00,124
+the whole video. I go in depth on how to configure this, how to build it all.
+
+24
+00:02:00,124 --> 00:02:04,318
+both versions, method one and method two. So please go check that out.
+
+25
+00:02:04,318 --> 00:02:08,453
+Like and subscribe because we've always got more epic content coming.

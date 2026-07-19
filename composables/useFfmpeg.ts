@@ -6,7 +6,7 @@ export interface AudioChunk {
   index: number
 }
 
-const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm'
+const CORE_BASE = '/ffmpeg'
 
 let ffmpeg: FFmpeg | null = null
 let loading: Promise<FFmpeg> | null = null
@@ -17,12 +17,11 @@ async function getFfmpeg(onLog?: (msg: string) => void): Promise<FFmpeg> {
 
   loading = (async () => {
     const { FFmpeg } = await import('@ffmpeg/ffmpeg')
-    const { toBlobURL } = await import('@ffmpeg/util')
     const instance = new FFmpeg()
     if (onLog) instance.on('log', ({ message }) => onLog(message))
     await instance.load({
-      coreURL: await toBlobURL(`${CORE_BASE}/ffmpeg-core.js`, 'text/javascript'),
-      wasmURL: await toBlobURL(`${CORE_BASE}/ffmpeg-core.wasm`, 'application/wasm')
+      coreURL: `${CORE_BASE}/ffmpeg-core.js`,
+      wasmURL: `${CORE_BASE}/ffmpeg-core.wasm`
     })
     ffmpeg = instance
     return instance

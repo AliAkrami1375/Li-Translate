@@ -1,0 +1,10 @@
+node_modules
+.nuxt
+.output
+.data
+.git
+*.log
+.env
+scratch-*
+docs
+dist

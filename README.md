@@ -9,7 +9,7 @@ language, and fine-tune every cue in a full timeline editor — all from a singl
 
 <br/>
 
-![LiTranslate dashboard](docs/screenshot.png)
+![LiTranslate dashboard](docs/banner.png)
 
 <br/>
 
@@ -26,58 +26,65 @@ language, and fine-tune every cue in a full timeline editor — all from a singl
 
 LiTranslate turns any video or audio file into clean, time-aligned subtitles and then localizes
 them into other languages. The heavy lifting is split between two focused AI agents — one that
-listens, one that writes — coordinated in the browser so your media never has to leave the client
-before it is ready.
+listens, one that writes.
 
-The result is a fast, private, single-page workflow: **drop a file → generate subtitles →
-translate → edit → export**.
+The audio is separated from the video **in the browser**, then streamed to the server where the
+agents run as a **background job**. Because progress and results are persisted continuously, you
+can close the tab or refresh mid-run and the project keeps building — reopen it and it resumes
+exactly where it was.
+
+The workflow on a single page: **drop a file → generate subtitles → translate → edit → export**.
 
 ## Highlights
 
-- **In-browser audio extraction** — `ffmpeg.wasm` demuxes and resamples audio to 16 kHz mono
-  locally; the raw video is never uploaded.
-- **Two-agent pipeline** — a transcription agent and a translation agent with clearly separated
-  responsibilities and configurable models.
-- **Frame-accurate timing** — segment-level timestamps, chunk-offset stitching, and per-cue
-  nudging keep subtitles locked to the audio.
-- **Full subtitle editor** — video player with live caption overlay, timeline, split/merge,
-  timing controls, and styling (font, size, color, background, outline, position).
+- **In-browser audio extraction** — `ffmpeg.wasm` (self-hosted, no CDN) demuxes and resamples
+  audio to 16 kHz mono locally, then splits long media into chunks for accurate long-form timing.
+- **Two-agent pipeline** — a transcription agent and a translation agent, each with a narrow
+  contract and its own configurable model.
+- **Background processing that survives refresh** — jobs run server-side and stream their state
+  into SQLite; the UI polls and resumes an in-progress project automatically on reload.
+- **Real-time streaming** — cues appear one by one as each audio chunk is transcribed, and each
+  translation batch lands as it completes.
+- **Smart, readable timing** — long transcription segments are split into sentence-sized lines
+  with proportionally distributed timing; silent stretches get no captions.
+- **Smart intro branding** — an optional brand line is placed as its own caption when the intro is
+  silent, or merged with the first spoken line when speech starts immediately.
+- **Full subtitle editor** — video player with live caption overlay, timeline, on-video timing
+  controls, per-cue nudging / set-to-playhead / split / merge, and caption styling.
 - **Multi-language tracks** — keep the source transcript and any number of translations side by
   side and switch between them instantly.
 - **Export anywhere** — SRT, VTT, ASS, and TXT.
-- **Local persistence** — projects and tracks are stored in an embedded SQLite database.
 
 ## The Agent System
 
 LiTranslate is built around two independent, single-purpose agents. Each owns one stage of the
-pipeline, exposes a narrow HTTP contract, and can be pointed at a different model. Keeping them
-decoupled means the transcription quality and the translation quality can be tuned — or swapped —
-without touching the rest of the app.
+pipeline, exposes a narrow HTTP contract, runs inside a resumable background job, and can be
+pointed at a different model. Keeping them decoupled means transcription quality and translation
+quality can be tuned — or swapped — without touching the rest of the app.
 
 ### Agent 1 — Transcription Agent (Speech → Text)
 
-**Responsibility:** convert spoken audio into time-aligned text segments.
+**Responsibility:** convert spoken audio into readable, time-aligned subtitle lines.
 
 | | |
 | --- | --- |
-| **Endpoint** | `POST /api/transcribe` |
+| **Endpoint** | `POST /api/jobs/transcribe` (multipart: audio chunks + metadata) |
 | **Model** | Whisper-class model, configurable via `TRANSCRIPTION_MODEL` |
-| **Input** | 16 kHz mono audio chunk + optional source-language hint + chunk offset |
-| **Output** | Normalized cues `{ start, end, text }` with millisecond timestamps |
+| **Input** | 16 kHz mono audio chunks + optional source-language hint + chunk offsets |
+| **Output** | Sentence-sized cues `{ start, end, text }` streamed into SQLite |
 
 How it works:
 
 1. The client extracts audio and splits long media into fixed-length chunks (`CHUNK_SECONDS`).
-   Chunking keeps accuracy high on long-form content and stays within model limits.
-2. Each chunk is sent to the model requesting `verbose_json` with **segment-level granularity**,
-   which returns start/end times for every spoken segment rather than a single flat transcript.
-3. The agent shifts every segment by its chunk offset, so timestamps remain globally correct once
-   all chunks are merged.
-4. Segments are cleaned, sorted, and returned as cues. If a source language is provided it is
-   passed to the model as a hint; otherwise the detected language is reported back.
-
-The agent is intentionally stateless — timing correctness comes from the offset math and
-segment timestamps, not from any server-side session.
+2. The job sends each chunk to the model requesting `verbose_json` with **segment-level
+   granularity**, so it gets start/end times for every spoken segment rather than a flat blob.
+3. Every segment is shifted by its chunk offset so timestamps stay globally correct once merged.
+   Because Whisper only emits segments where there is speech, silent stretches naturally receive
+   no captions.
+4. Segments are re-segmented into readable lines: split on sentence boundaries, capped by
+   characters and duration, with the original timing distributed proportionally across the lines.
+5. Cues are written to the database after every chunk, so the UI streams them in live and the
+   result survives a refresh.
 
 ### Agent 2 — Translation Agent (Subtitle Localization)
 
@@ -85,46 +92,41 @@ segment timestamps, not from any server-side session.
 
 | | |
 | --- | --- |
-| **Endpoint** | `POST /api/translate` |
+| **Endpoint** | `POST /api/jobs/translate` (`{ projectId, targetLang }`) |
 | **Model** | Instruction-following LLM, configurable via `TRANSLATION_MODEL` |
-| **Input** | Source cues + source/target language |
-| **Output** | One translated line per source cue, index-aligned |
+| **Input** | The stored source cues + target language |
+| **Output** | A translated track, streamed batch-by-batch |
 
 How it works:
 
-1. Cues are processed in **batches** to balance context and latency.
-2. Each batch is sent with a strict contract: return exactly one line per input line, in order,
-   as structured JSON. The agent never merges, splits, adds, or drops lines — this guarantees a
-   **1:1 mapping** so the original timestamps are reused verbatim.
+1. Source cues are processed in **batches** to balance context and latency.
+2. Each batch is sent with a strict contract: return exactly one line per input line, in order, as
+   structured JSON. The agent never merges, splits, adds, or drops lines — this **1:1 mapping**
+   means the original timestamps are reused verbatim.
 3. The prompt steers the model toward natural, idiomatic, on-screen phrasing (not literal
    word-for-word translation) while preserving names, numbers, and proper nouns.
-4. If the model ever returns a malformed or short batch, the agent falls back to the source text
-   for the missing lines, so a project never ends up with holes.
-
-Because translation reuses the source cue boundaries, a translated track inherits perfect timing
-for free and can be exported immediately.
+4. Each finished batch is written to the database immediately, so translated lines stream into the
+   editor instead of appearing all at once. Missing lines fall back to the source text.
 
 ### Orchestration
 
-The browser is the conductor. It runs Agent 1 chunk-by-chunk to build the source track, then
-invokes Agent 2 on demand for each requested language. Progress is streamed to the UI at every
-stage (extraction → transcription → translation), and completed work is persisted so it survives
-a refresh.
+The client extracts audio and hands it to the server, which owns the rest. Each job updates a
+`stage / progress / message` record and its cues in SQLite as it works. The UI polls the project
+and reflects live progress; on load it looks for an in-progress project and resumes polling, so
+work continues in the background regardless of the browser.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
     A[Video / Audio file] --> B[ffmpeg.wasm<br/>extract + chunk audio]
-    B --> C{{Agent 1<br/>Transcription}}
-    C --> D[Source subtitle track<br/>time-aligned cues]
-    D --> E{{Agent 2<br/>Translation}}
-    E --> F[Translated tracks]
-    D --> G[Subtitle Editor]
-    F --> G
-    G --> H[Export<br/>SRT · VTT · ASS · TXT]
-    D --> I[(SQLite)]
-    F --> I
+    B --> C[Upload chunks]
+    C --> D{{Agent 1<br/>Transcription job}}
+    D -- streams cues --> S[(SQLite<br/>stage · progress · cues)]
+    E{{Agent 2<br/>Translation job}} -- streams cues --> S
+    S -- poll --> U[Editor UI]
+    U -- Translate --> E
+    U --> X[Export<br/>SRT · VTT · ASS · TXT]
 ```
 
 ## Tech stack
@@ -133,9 +135,9 @@ flowchart LR
 | --- | --- |
 | Framework | Nuxt 3 / Vue 3 (SSR) |
 | Styling | Tailwind CSS |
-| Audio | `ffmpeg.wasm` (client-side) |
+| Audio | `ffmpeg.wasm`, self-hosted core (client-side extraction) |
 | AI gateway | OpenRouter (OpenAI-compatible API) |
-| Storage | Embedded SQLite (`node:sqlite`, no native build) |
+| Jobs & storage | Server-side background jobs + embedded SQLite (`node:sqlite`, no native build) |
 
 ## Getting started
 
@@ -150,6 +152,27 @@ npm install
 npm run dev               # http://localhost:3000
 ```
 
+### Run with Docker (self-hosted)
+
+LiTranslate is **fully self-hosted** — it runs entirely on your own machine or server and talks
+only to your configured model provider. No data goes anywhere else.
+
+```bash
+cp .env.example .env      # add your OpenRouter key and pick models
+docker compose up -d      # build + run, then open http://localhost:3000
+```
+
+Or with plain Docker:
+
+```bash
+docker build -t litranslate .
+docker run -d -p 3000:3000 --env-file .env -v litranslate-data:/app/.data litranslate
+```
+
+The SQLite database lives in the `litranslate-data` volume (`/app/.data`), so your projects,
+tracks, and in-progress jobs survive container restarts. Set `SITE_URL` in `.env` to your public
+URL so SEO/social tags and the sitemap resolve correctly.
+
 ### Configuration
 
 All configuration lives in `.env`:
@@ -162,6 +185,10 @@ All configuration lives in `.env`:
 | `TRANSLATION_MODEL` | Model used by the translation agent | `anthropic/claude-sonnet-5` |
 | `CHUNK_SECONDS` | Audio chunk length before transcription | `480` |
 | `MAX_FILE_SIZE_GB` | Upload size guard | `10` |
+| `SITE_URL` | Public URL, used for SEO/social tags & sitemap | `http://localhost:3000` |
+
+Transient network errors to the model provider are retried automatically with exponential
+backoff, so a flaky connection self-heals instead of failing the job.
 
 > **Transcription endpoint:** Agent 1 posts audio to the OpenAI-compatible
 > `/audio/transcriptions` route with `verbose_json` to obtain segment timestamps. Point
@@ -170,23 +197,45 @@ All configuration lives in `.env`:
 
 ## Usage
 
-1. Drop a video or audio file onto the page.
-2. Pick the source language (or leave **Auto Detect**) and, optionally, a target language.
-3. Press **Generate Subtitles**. Audio is extracted locally and transcribed into a source track.
-4. Use **Translate** to localize the track into any language.
-5. Refine cues in the editor — timing, splits/merges, text, and caption styling.
+1. Drop a video or audio file onto the page — it previews immediately, top-left.
+2. Pick the source language (or leave **Auto Detect**), an optional target language, and an
+   optional intro branding line.
+3. Press **Generate Subtitles**. Audio is extracted locally, then transcribed in the background;
+   cues stream into the editor as they are produced.
+4. Use **Translate** to localize the track into any language — translated lines stream in too.
+5. Refine cues in the editor — timing (nudge / set-to-playhead, on-video or in the list),
+   splits/merges, text, and caption styling.
 6. **Export** to SRT, VTT, ASS, or TXT.
 
-Every project is saved automatically and reappears under **Recent Projects**.
+Projects save automatically, show live progress under **Recent Projects**, and resume on refresh.
+
+## Try it with the sample
+
+A ready-made sample lives in the [`test/`](test/) folder so you can see the whole pipeline
+end to end:
+
+| File | What it is |
+| --- | --- |
+| `test/test-video.mp4` | Sample source video (English) |
+| `test/orginal.srt` | Reference source transcription |
+| `test/test-persian.srt` | Reference Persian translation |
+| `test/test-chiness.srt` | Reference Chinese translation |
+
+Drop `test/test-video.mp4` onto the app, generate subtitles, then translate to Persian or Chinese
+and compare your output against the reference `.srt` files.
 
 ## Project structure
 
 ```
-├── server/api/          HTTP routes — transcribe, translate, projects, config
-│   └── utils/           OpenRouter client + SQLite layer
+├── server/
+│   ├── api/jobs/        Background job endpoints — transcribe, translate
+│   ├── api/projects/    Persistence + polling (status, cues)
+│   └── utils/           Job runner, OpenRouter client, transcription, translation,
+│                        segmentation, SQLite layer
 ├── composables/         Pipeline orchestration, ffmpeg, player, languages
-├── components/          Upload, settings, editor, timeline, styling, cue list
+├── components/          Upload, settings, editor, video stage, timeline, cue list, styling
 ├── shared/              Subtitle model + SRT/VTT/ASS/TXT serializers
+├── public/ffmpeg/       Self-hosted ffmpeg.wasm core
 └── pages/index.vue      The single-page workflow
 ```
 

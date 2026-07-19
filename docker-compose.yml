@@ -1,0 +1,15 @@
+services:
+  litranslate:
+    build: .
+    image: litranslate
+    container_name: litranslate
+    ports:
+      - '3000:3000'
+    env_file:
+      - .env
+    volumes:
+      - litranslate-data:/app/.data
+    restart: unless-stopped
+
+volumes:
+  litranslate-data:

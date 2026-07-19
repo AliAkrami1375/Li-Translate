@@ -24,7 +24,7 @@ function onDrop(e: DragEvent) {
 </script>
 
 <template>
-  <div class="card p-6">
+  <div class="card flex h-full flex-col p-6">
     <div class="text-center">
       <h1 class="text-2xl font-extrabold tracking-tight">
         AI-Powered <span class="bg-gradient-to-r from-brand-400 to-brand-500 bg-clip-text text-transparent">Subtitle Generation</span>

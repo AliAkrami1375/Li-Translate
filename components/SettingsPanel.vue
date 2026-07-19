@@ -1,33 +1,28 @@
 <script setup lang="ts">
 const { languages } = useLanguages()
-const { sourceLang, targetLang, hasVideo, busy, generate, translate, sourceTrack, status } = useProject()
+const { sourceLang, targetLang, branding, hasVideo, busy, generate, status } = useProject()
 
 const { data: config } = useFetch('/api/config')
-const cfg = useRuntimeConfig()
 
 const task = ref<'transcribe' | 'translate'>('transcribe')
 const outputFormat = useState<'srt' | 'vtt' | 'ass' | 'txt'>('output-format', () => 'srt')
 const formats: Array<'srt' | 'vtt' | 'ass' | 'txt'> = ['srt', 'vtt', 'ass', 'txt']
-const showAdvanced = ref(false)
 
 const targetLanguages = computed(() => languages.filter((l) => l.code !== 'auto'))
 
-async function onGenerate() {
-  await generate()
-  if (task.value === 'translate' && sourceTrack.value) {
-    await translate()
-  }
+function onGenerate() {
+  generate(task.value === 'translate' ? targetLang.value : undefined)
 }
 </script>
 
 <template>
-  <div class="card p-5">
+  <div class="card flex h-full flex-col p-5">
     <div class="flex items-center justify-between">
       <h2 class="text-base font-bold">Project Settings</h2>
       <button class="text-xs text-gray-500 hover:text-gray-300" @click="sourceLang = 'auto'; targetLang = 'en'; task = 'transcribe'">Reset</button>
     </div>
 
-    <div class="mt-4 space-y-4">
+    <div class="mt-4 flex flex-1 flex-col gap-4">
       <div>
         <label class="mb-1.5 block text-xs font-medium text-gray-400">Source Language</label>
         <select v-model="sourceLang" class="field">
@@ -61,6 +56,16 @@ async function onGenerate() {
       </div>
 
       <div>
+        <label class="mb-1.5 block text-xs font-medium text-gray-400">Intro Branding (Optional)</label>
+        <input
+          v-model="branding"
+          class="field"
+          placeholder="e.g. Subtitles by Your Brand"
+        />
+        <p class="mt-1 text-[11px] text-gray-500">Shown at the start — as its own caption if the intro is silent, or merged with the first line if speech starts immediately.</p>
+      </div>
+
+      <div>
         <label class="mb-1.5 block text-xs font-medium text-gray-400">Output Format</label>
         <div class="grid grid-cols-4 gap-2">
           <button
@@ -75,15 +80,7 @@ async function onGenerate() {
         </div>
       </div>
 
-      <button class="flex w-full items-center justify-between text-xs text-gray-400" @click="showAdvanced = !showAdvanced">
-        <span class="flex items-center gap-2"><AppIcon name="settings" :size="14" /> Advanced Settings</span>
-        <AppIcon name="chevron" :size="14" :class="showAdvanced ? 'rotate-180' : ''" />
-      </button>
-      <div v-if="showAdvanced" class="rounded-xl border border-white/10 bg-base-900/50 p-3 text-xs text-gray-400">
-        Audio is downmixed to 16&nbsp;kHz mono and split into {{ cfg.public.chunkSeconds }}s chunks before transcription for accurate timing on long videos.
-      </div>
-
-      <button class="btn-primary w-full" :disabled="!hasVideo || busy" @click="onGenerate">
+      <button class="btn-primary mt-auto w-full" :disabled="!hasVideo || busy" @click="onGenerate">
         <AppIcon name="sparkles" :size="16" />
         {{ busy ? status.message || 'Working…' : 'Generate Subtitles' }}
       </button>

@@ -41,6 +41,18 @@ export function useDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_tracks_project ON tracks(project_id);
   `)
 
+  for (const col of [
+    "stage TEXT DEFAULT 'idle'",
+    'progress REAL DEFAULT 0',
+    "message TEXT DEFAULT ''"
+  ]) {
+    try {
+      db.exec(`ALTER TABLE projects ADD COLUMN ${col}`)
+    } catch {
+      /* column already exists */
+    }
+  }
+
   instance = db
   return db
 }

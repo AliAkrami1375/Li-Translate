@@ -1,22 +1,23 @@
 import {
-  cueId,
   cuesToAss,
   cuesToSrt,
   cuesToTxt,
   cuesToVtt,
   defaultStyle,
-  type Cue,
   type SubtitleTrack,
   type TrackStyle
 } from '~~/shared/subtitles'
 
-type Stage = 'idle' | 'extracting' | 'transcribing' | 'translating' | 'saving' | 'done' | 'error'
+type Stage = 'idle' | 'extracting' | 'transcribing' | 'translating' | 'done' | 'error'
 
 export interface PipelineStatus {
   stage: Stage
   progress: number
   message: string
 }
+
+const STORAGE_KEY = 'li-active-project'
+let pollTimer: ReturnType<typeof setTimeout> | null = null
 
 function genId(prefix: string) {
   return prefix + '_' + Math.random().toString(36).slice(2, 10)
@@ -25,6 +26,7 @@ function genId(prefix: string) {
 export function useProject() {
   const { extractChunks, load: loadFfmpeg } = useFfmpeg()
   const { label: langLabel } = useLanguages()
+  const { push: notify } = useNotifications()
   const cfg = useRuntimeConfig()
 
   const projectId = useState('project-id', () => genId('p'))
@@ -36,6 +38,9 @@ export function useProject() {
 
   const sourceLang = useState('source-lang', () => 'auto')
   const targetLang = useState('target-lang', () => 'en')
+  const branding = useState('branding', () => '')
+  const pendingTarget = useState<string>('pending-target', () => '')
+  const autoTranslateLang = useState<string>('auto-translate', () => '')
 
   const tracks = useState<SubtitleTrack[]>('tracks', () => [])
   const activeTrackId = useState<string>('active-track', () => '')
@@ -47,12 +52,13 @@ export function useProject() {
   }))
 
   const hasVideo = computed(() => Boolean(videoUrl.value))
+  const hasWork = computed(() => Boolean(videoUrl.value) || tracks.value.length > 0)
   const sourceTrack = computed(() => tracks.value.find((t) => t.kind === 'source') || null)
   const activeTrack = computed(
     () => tracks.value.find((t) => t.id === activeTrackId.value) || tracks.value[0] || null
   )
   const busy = computed(() =>
-    ['extracting', 'transcribing', 'translating', 'saving'].includes(status.value.stage)
+    ['extracting', 'transcribing', 'translating'].includes(status.value.stage)
   )
 
   function setStatus(stage: Stage, progress: number, message: string) {
@@ -76,109 +82,115 @@ export function useProject() {
     if (Number.isFinite(seconds) && seconds > 0) durationMs.value = Math.round(seconds * 1000)
   }
 
-  async function generate() {
+  function applyProjectData(data: { project: any; tracks: SubtitleTrack[] }) {
+    const p = data.project
+    projectId.value = p.id
+    projectName.value = p.name
+    videoName.value = p.video_name || videoName.value
+    if (p.source_lang) sourceLang.value = p.source_lang
+    if (p.duration_ms) durationMs.value = p.duration_ms
+    tracks.value = data.tracks.map((t) => ({ ...t, style: { ...defaultStyle(), ...t.style } }))
+    const exists = tracks.value.some((t) => t.id === activeTrackId.value)
+    if (!exists) {
+      activeTrackId.value = (sourceTrack.value || tracks.value[0])?.id || ''
+    }
+  }
+
+  function stopPolling() {
+    if (pollTimer) clearTimeout(pollTimer)
+    pollTimer = null
+  }
+
+  function poll(id: string) {
+    stopPolling()
+    let sawProcessing = false
+    const tick = async () => {
+      try {
+        const data = await $fetch<{ project: any; tracks: SubtitleTrack[] }>(`/api/projects/${id}`)
+        applyProjectData(data)
+        const p = data.project
+        status.value = { stage: p.stage || 'idle', progress: p.progress || 0, message: p.message || '' }
+
+        if (p.status === 'processing') {
+          sawProcessing = true
+          pollTimer = setTimeout(tick, 1500)
+        } else if (p.status === 'error') {
+          status.value = { stage: 'error', progress: 0, message: p.message || 'Failed.' }
+          if (sawProcessing) notify('Job failed', `${p.name}: ${p.message || 'Something went wrong.'}`)
+        } else {
+          if (pendingTarget.value) {
+            const target = pendingTarget.value
+            const tt = tracks.value.find((t) => t.lang === target && t.kind === 'translation')
+            if (tt) activeTrackId.value = tt.id
+            pendingTarget.value = ''
+            if (sawProcessing) notify('Translation ready', `${p.name} — ${langLabel(target)} subtitles are done.`)
+          } else if (autoTranslateLang.value) {
+            const t = autoTranslateLang.value
+            autoTranslateLang.value = ''
+            status.value = { stage: 'done', progress: 1, message: p.message || 'Done.' }
+            translate(t)
+            return
+          } else if (sawProcessing) {
+            const count = sourceTrack.value?.cues.length || 0
+            notify('Subtitles ready', `${p.name} — ${count} lines transcribed.`)
+          }
+          status.value = { stage: 'done', progress: 1, message: p.message || 'Done.' }
+        }
+      } catch {
+        pollTimer = setTimeout(tick, 2500)
+      }
+    }
+    tick()
+  }
+
+  async function generate(autoTranslateTo?: string) {
     if (!videoFile.value) return
     try {
+      autoTranslateLang.value = autoTranslateTo || ''
+      if (import.meta.client) localStorage.setItem(STORAGE_KEY, projectId.value)
       setStatus('extracting', 0, 'Loading audio engine…')
       await loadFfmpeg()
 
       const durationSec = durationMs.value ? durationMs.value / 1000 : 0
       setStatus('extracting', 0.02, 'Extracting audio from video…')
-      const chunks = await extractChunks(
-        videoFile.value,
-        durationSec,
-        cfg.public.chunkSeconds,
-        (r) => setStatus('extracting', 0.02 + r * 0.28, 'Extracting audio from video…')
+      const chunks = await extractChunks(videoFile.value, durationSec, cfg.public.chunkSeconds, (r) =>
+        setStatus('extracting', 0.02 + r * 0.9, 'Extracting audio from video…')
       )
+      if (!chunks.length) throw new Error('No audio track was found in this file.')
 
-      const track: SubtitleTrack = {
-        id: genId('t'),
-        projectId: projectId.value,
-        lang: sourceLang.value,
-        label: `${langLabel(sourceLang.value)} (Source)`,
-        kind: 'source',
-        cues: [],
-        style: defaultStyle()
-      }
-      tracks.value = [track]
-      activeTrackId.value = track.id
-      const live = tracks.value[0]
-
-      let detected = sourceLang.value
-
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i]
-        setStatus(
-          'transcribing',
-          0.3 + (i / chunks.length) * 0.65,
-          `Transcribing speech (${i + 1}/${chunks.length})…`
-        )
-
-        const fd = new FormData()
-        fd.append('file', chunk.blob, `chunk_${chunk.index}.mp3`)
-        fd.append('language', sourceLang.value)
-        fd.append('offset', String(chunk.offsetMs))
-
-        const res = await $fetch<{ language: string; cues: Cue[] }>('/api/transcribe', {
-          method: 'POST',
-          body: fd
+      setStatus('transcribing', 0, 'Uploading audio to the transcription agent…')
+      const fd = new FormData()
+      fd.append(
+        'meta',
+        JSON.stringify({
+          id: projectId.value,
+          name: projectName.value,
+          videoName: videoName.value,
+          sourceLang: sourceLang.value,
+          durationMs: durationMs.value,
+          branding: branding.value.trim()
         })
-        if (res.language && res.language !== 'auto') detected = res.language
+      )
+      fd.append('offsets', JSON.stringify(chunks.map((c) => c.offsetMs)))
+      for (const c of chunks) fd.append('chunk', c.blob, `chunk_${c.index}.mp3`)
 
-        live.cues = [...live.cues, ...res.cues].sort((a, b) => a.start - b.start)
-        live.lang = detected
-        live.label = `${langLabel(detected)} (Source)`
-      }
-
-      if (detected && detected !== 'auto') sourceLang.value = detected
-      setStatus('done', 1, `Generated ${live.cues.length} subtitles.`)
-      await save()
+      await $fetch('/api/jobs/transcribe', { method: 'POST', body: fd })
+      poll(projectId.value)
     } catch (err: any) {
       setStatus('error', 0, err?.statusMessage || err?.message || 'Generation failed.')
     }
   }
 
   async function translate(target = targetLang.value) {
-    const src = sourceTrack.value
-    if (!src?.cues.length) return
+    if (!sourceTrack.value?.cues.length) return
     try {
-      setStatus('translating', 0.05, `Translating to ${langLabel(target)}…`)
-      const res = await $fetch<{ cues: { id: string; text: string }[] }>('/api/translate', {
+      pendingTarget.value = target
+      setStatus('translating', 0.02, `Translating to ${langLabel(target)}…`)
+      await $fetch('/api/jobs/translate', {
         method: 'POST',
-        body: {
-          cues: src.cues.map((c) => ({ id: c.id, text: c.text })),
-          sourceLang: src.lang,
-          targetLang: target
-        }
+        body: { projectId: projectId.value, targetLang: target }
       })
-
-      const map = new Map(res.cues.map((c) => [c.id, c.text]))
-      const cues: Cue[] = src.cues.map((c) => ({
-        id: cueId(),
-        start: c.start,
-        end: c.end,
-        text: map.get(c.id) ?? c.text
-      }))
-
-      const existing = tracks.value.find((t) => t.kind === 'translation' && t.lang === target)
-      if (existing) {
-        existing.cues = cues
-      } else {
-        const track: SubtitleTrack = {
-          id: genId('t'),
-          projectId: projectId.value,
-          lang: target,
-          label: langLabel(target),
-          kind: 'translation',
-          cues,
-          style: defaultStyle()
-        }
-        tracks.value = [...tracks.value, track]
-        activeTrackId.value = track.id
-      }
-
-      setStatus('done', 1, `Translated to ${langLabel(target)}.`)
-      await save()
+      poll(projectId.value)
     } catch (err: any) {
       setStatus('error', 0, err?.statusMessage || err?.message || 'Translation failed.')
     }
@@ -199,22 +211,36 @@ export function useProject() {
         }
       })
     } catch {
-      /* persistence is best-effort */
+      /* best-effort */
     }
   }
 
   async function loadProject(id: string) {
+    stopPolling()
     const data = await $fetch<{ project: any; tracks: SubtitleTrack[] }>(`/api/projects/${id}`)
-    projectId.value = data.project.id
-    projectName.value = data.project.name
-    videoName.value = data.project.video_name || ''
-    sourceLang.value = data.project.source_lang || 'auto'
-    durationMs.value = data.project.duration_ms || 0
-    tracks.value = data.tracks.map((t) => ({ ...t, style: { ...defaultStyle(), ...t.style } }))
-    activeTrackId.value = tracks.value[0]?.id || ''
+    activeTrackId.value = ''
+    applyProjectData(data)
     videoUrl.value = ''
     videoFile.value = null
-    setStatus('idle', 0, 'Loaded project — re-select the video file to preview.')
+    if (import.meta.client) localStorage.setItem(STORAGE_KEY, id)
+    const p = data.project
+    status.value = { stage: p.stage || 'idle', progress: p.progress || 0, message: p.message || '' }
+    if (p.status === 'processing') poll(id)
+  }
+
+  async function resume() {
+    if (!import.meta.client) return
+    const id = localStorage.getItem(STORAGE_KEY)
+    if (!id) return
+    try {
+      const data = await $fetch<{ project: any; tracks: SubtitleTrack[] }>(`/api/projects/${id}`)
+      applyProjectData(data)
+      const p = data.project
+      status.value = { stage: p.stage || 'idle', progress: p.progress || 0, message: p.message || '' }
+      if (p.status === 'processing') poll(id)
+    } catch {
+      localStorage.removeItem(STORAGE_KEY)
+    }
   }
 
   function exportTrack(trackId: string, format: 'srt' | 'vtt' | 'ass' | 'txt') {
@@ -226,9 +252,7 @@ export function useProject() {
     if (format === 'srt') content = cuesToSrt(cues)
     else if (format === 'vtt') content = cuesToVtt(cues)
     else if (format === 'txt') content = cuesToTxt(cues)
-    else {
-      content = cuesToAss(cues, track.style)
-    }
+    else content = cuesToAss(cues, track.style)
     if (format === 'vtt') mime = 'text/vtt'
     const blob = new Blob([content], { type: mime })
     const url = URL.createObjectURL(blob)
@@ -248,12 +272,14 @@ export function useProject() {
     durationMs,
     sourceLang,
     targetLang,
+    branding,
     tracks,
     activeTrackId,
     activeTrack,
     sourceTrack,
     status,
     hasVideo,
+    hasWork,
     busy,
     setVideo,
     setDurationFromVideo,
@@ -261,6 +287,7 @@ export function useProject() {
     translate,
     save,
     loadProject,
+    resume,
     exportTrack,
     defaultStyle: () => defaultStyle() as TrackStyle
   }
