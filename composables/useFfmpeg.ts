@@ -6,7 +6,7 @@ export interface AudioChunk {
   index: number
 }
 
-const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd'
+const CORE_BASE = 'https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm'
 
 let ffmpeg: FFmpeg | null = null
 let loading: Promise<FFmpeg> | null = null

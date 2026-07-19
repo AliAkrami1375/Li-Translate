@@ -91,7 +91,19 @@ export function useProject() {
         (r) => setStatus('extracting', 0.02 + r * 0.28, 'Extracting audio from video…')
       )
 
-      const allCues: Cue[] = []
+      const track: SubtitleTrack = {
+        id: genId('t'),
+        projectId: projectId.value,
+        lang: sourceLang.value,
+        label: `${langLabel(sourceLang.value)} (Source)`,
+        kind: 'source',
+        cues: [],
+        style: defaultStyle()
+      }
+      tracks.value = [track]
+      activeTrackId.value = track.id
+      const live = tracks.value[0]
+
       let detected = sourceLang.value
 
       for (let i = 0; i < chunks.length; i++) {
@@ -99,7 +111,7 @@ export function useProject() {
         setStatus(
           'transcribing',
           0.3 + (i / chunks.length) * 0.65,
-          `Transcribing audio (${i + 1}/${chunks.length})…`
+          `Transcribing speech (${i + 1}/${chunks.length})…`
         )
 
         const fd = new FormData()
@@ -112,25 +124,14 @@ export function useProject() {
           body: fd
         })
         if (res.language && res.language !== 'auto') detected = res.language
-        allCues.push(...res.cues)
-      }
 
-      allCues.sort((a, b) => a.start - b.start)
-
-      const track: SubtitleTrack = {
-        id: genId('t'),
-        projectId: projectId.value,
-        lang: detected,
-        label: `${langLabel(detected)} (Source)`,
-        kind: 'source',
-        cues: allCues,
-        style: defaultStyle()
+        live.cues = [...live.cues, ...res.cues].sort((a, b) => a.start - b.start)
+        live.lang = detected
+        live.label = `${langLabel(detected)} (Source)`
       }
 
       if (detected && detected !== 'auto') sourceLang.value = detected
-      tracks.value = [track]
-      activeTrackId.value = track.id
-      setStatus('done', 1, `Generated ${allCues.length} subtitles.`)
+      setStatus('done', 1, `Generated ${live.cues.length} subtitles.`)
       await save()
     } catch (err: any) {
       setStatus('error', 0, err?.statusMessage || err?.message || 'Generation failed.')

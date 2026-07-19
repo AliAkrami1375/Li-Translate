@@ -1,6 +1,5 @@
 <script setup lang="ts">
 const {
-  projectName,
   tracks,
   activeTrackId,
   activeTrack,
@@ -13,7 +12,7 @@ const {
 } = useProject()
 const { languages } = useLanguages()
 
-const showStyle = ref(true)
+const showStyle = ref(false)
 const exportOpen = ref(false)
 const translateOpen = ref(false)
 
@@ -43,8 +42,8 @@ function doExport(f: 'srt' | 'vtt' | 'ass' | 'txt') {
   <div class="card p-5">
     <div class="flex flex-wrap items-center gap-3">
       <div>
-        <h2 class="flex items-center gap-2 text-base font-bold"><AppIcon name="editor" :size="18" /> Subtitle Editor</h2>
-        <p class="text-xs text-gray-500">{{ projectName }}</p>
+        <h2 class="flex items-center gap-2 text-base font-bold"><AppIcon name="editor" :size="18" /> Transcript &amp; Translations</h2>
+        <p class="text-xs text-gray-500">Edit text and timing, then export</p>
       </div>
 
       <div class="ml-auto flex items-center gap-2">
@@ -53,7 +52,7 @@ function doExport(f: 'srt' | 'vtt' | 'ass' | 'txt') {
         </button>
 
         <div class="relative">
-          <button class="btn-ghost !py-2 text-xs" :disabled="!sourceTrack || busy" @click="translateOpen = !translateOpen">
+          <button class="btn-ghost !py-2 text-xs" :disabled="!sourceTrack?.cues.length || busy" @click="translateOpen = !translateOpen">
             <AppIcon name="translate2" :size="14" /> Translate
           </button>
           <div v-if="translateOpen" class="absolute right-0 z-20 mt-1 w-52 rounded-xl border border-white/10 bg-base-800 p-2 shadow-xl">
@@ -91,9 +90,9 @@ function doExport(f: 'srt' | 'vtt' | 'ass' | 'txt') {
       </button>
     </div>
 
-    <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div class="order-2 lg:order-1">
-        <div class="flex h-[560px] flex-col">
+    <div class="mt-4 grid grid-cols-1 gap-4" :class="showStyle ? 'lg:grid-cols-3' : ''">
+      <div :class="showStyle ? 'lg:col-span-2' : ''">
+        <div class="flex h-[520px] flex-col">
           <CueList class="flex-1" />
           <div v-if="activeTrack?.cues.length" class="mt-3 flex items-center justify-between border-t border-white/5 pt-3 text-xs text-gray-500">
             <span>{{ stats.count }} cues · {{ stats.words }} words · {{ stats.cps }} CPS avg</span>
@@ -102,12 +101,9 @@ function doExport(f: 'srt' | 'vtt' | 'ass' | 'txt') {
         </div>
       </div>
 
-      <div class="order-1 space-y-4 lg:order-2">
-        <VideoStage />
-        <div v-if="showStyle" class="card p-4">
-          <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Caption Style</p>
-          <StylePanel />
-        </div>
+      <div v-if="showStyle" class="card h-fit p-4">
+        <p class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500">Caption Style</p>
+        <StylePanel />
       </div>
     </div>
 

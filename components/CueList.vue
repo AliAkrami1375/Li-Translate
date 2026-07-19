@@ -1,14 +1,33 @@
 <script setup lang="ts">
 import { cueId, msToTimestamp, timestampToMs, type Cue } from '~~/shared/subtitles'
 
-const { activeTrack, save } = useProject()
+const { activeTrack, save, status } = useProject()
 const { currentMs, seek } = usePlayer()
 
 const cues = computed(() => activeTrack.value?.cues ?? [])
+const listEl = ref<HTMLElement | null>(null)
 
 function isActive(c: Cue) {
   return currentMs.value >= c.start && currentMs.value <= c.end
 }
+
+const activeIndex = computed(() => cues.value.findIndex((c) => isActive(c)))
+
+watch(
+  () => cues.value.length,
+  async () => {
+    if (status.value.stage !== 'transcribing') return
+    await nextTick()
+    listEl.value?.scrollTo({ top: listEl.value.scrollHeight, behavior: 'smooth' })
+  }
+)
+
+watch(activeIndex, async (i) => {
+  if (i < 0 || status.value.stage === 'transcribing') return
+  await nextTick()
+  const el = listEl.value?.querySelector<HTMLElement>(`[data-cue="${cues.value[i]?.id}"]`)
+  el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+})
 
 function cps(c: Cue) {
   const dur = (c.end - c.start) / 1000
@@ -94,10 +113,11 @@ function scheduleSave() {
       No subtitles yet. Generate them from your video to start editing.
     </div>
 
-    <div v-else class="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+    <div v-else ref="listEl" class="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
       <div
         v-for="(c, i) in cues"
         :key="c.id"
+        :data-cue="c.id"
         class="rounded-xl border p-3 transition"
         :class="isActive(c) ? 'border-brand-500/70 bg-brand-600/10' : 'border-white/5 bg-base-900/50 hover:border-white/10'"
       >

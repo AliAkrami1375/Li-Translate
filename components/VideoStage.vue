@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { msToTimestamp } from '~~/shared/subtitles'
 
-const { videoUrl, durationMs, setDurationFromVideo, activeTrack } = useProject()
+const { videoUrl, durationMs, setDurationFromVideo, activeTrack, busy } = useProject()
 const { currentMs, playing, rate, volume, seekToken, playToken, seek } = usePlayer()
 
 const video = ref<HTMLVideoElement | null>(null)
@@ -108,6 +108,8 @@ const cueBlocks = computed(() => {
           :style="overlayStyle"
         >{{ activeCue.text }}</span>
       </div>
+
+      <ProcessingOverlay v-if="busy" />
     </div>
 
     <div class="space-y-3 p-4">

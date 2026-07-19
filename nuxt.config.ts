@@ -21,6 +21,17 @@ export default defineNuxtConfig({
     experimental: { openAPI: false }
   },
 
+  vite: {
+    optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'] },
+    worker: { format: 'es' },
+    server: {
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'credentialless'
+      }
+    }
+  },
+
   routeRules: {
     '/**': {
       headers: {
